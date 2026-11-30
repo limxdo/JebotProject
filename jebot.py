@@ -40,14 +40,38 @@ try:
     running = True # main loop condition
     child_pid = None
     sounds_path = None
-    sttd_text = None
-    listening = False
-    listen_lang = None
-    led_handled = False
-    error_led_start_time = 0 # temporary time var until add error sound later
-    ina219_low_battery = False
-    ina219_power_lost = False
-    x1201_low_battery = False
+
+    # use dicts as a container/struct to store data cleaner
+    sttd_vars = {
+        "text": None,
+        "listening": False,
+        "lang": None,
+
+        "text_excepted": False,
+        "listening_excepted": False,
+        "lang_excepted": False
+    }
+
+    led_vars = {
+        "led_handled": False,
+        "error_led_start_time": 0 # temporary time var until add error sound later
+    }
+
+    powerd_vars = {
+        "ina219_low_battery": False,
+        "ina219_power_lost": False,
+        "x1201_low_battery": False,
+
+        # if an exception occurs due to powerd, this vars make anti-spam logging
+        "ina219_low_battery_excepted": False,
+        "ina219_power_lost_excepted": False,
+        "x1201_low_battery_excepted": False,
+
+        # timers to control logging & sound
+        "ina219_low_battery_timer": 0,
+        "ina219_power_lost_timer": 0,
+        "x1201_low_battery_timer": 0
+    }
 
     # signal handler
     def handler(signum, frame):
@@ -68,6 +92,7 @@ try:
             raise FileNotFoundError(f"sound: {sounds_path}/{sound_name} not found")
 
         sttd.listen_mute(True)
+        logger.log_debug("sttd.listen_mute muted")
 
         pid = os.fork()
 
@@ -184,15 +209,68 @@ try:
 
     sttd.listen_mute(False) # default
 
-    # init & get values
-    ina219_low_battery = False
-    ina219_power_lost = False
-    x1201_low_battery = False
+    
+    # functions to handle anything cleaner
+    def powerd_get_values():
+        global powerd_vars
 
-    # timers to control logging & sound
-    ina219_low_battery_timer = 0
-    ina219_power_lost_timer = 0
-    x1201_low_battery_timer = 0
+        try:
+            powerd_vars["ina219_low_battery"] = powerd.ina219_low_battery()
+            powerd_vars["ina219_low_battery_excepted"] = False
+        except Exception as e:
+            powerd_vars["ina219_low_battery"] = False
+            if not powerd_vars["ina219_low_battery_excepted"]:
+                logger.log_err(f"powerd.ina219_low_battery: {e}")
+                powerd_vars["ina219_low_battery_excepted"] = True
+        try:
+            powerd_vars["ina219_power_lost"] = powerd.ina219_power_lost()
+            powerd_vars["ina219_power_lost_excepted"] = False
+        except Exception as e:
+            powerd_vars["ina219_power_lost"] = False
+            if not powerd_vars["ina219_power_lost_excepted"]:
+                logger.log_err(f"powerd.ina219_power_lost: {e}")
+                powerd_vars["ina219_power_lost_excepted"] = True
+        try:
+            powerd_vars["x1201_low_battery"] = powerd.x1201_low_battery()
+            powerd_vars["x1201_low_battery_excepted"] = False
+        except Exception as e:
+            powerd_vars["x1201_low_battery"] = False
+            if not powerd_vars["x1201_low_battery_excepted"]:
+                logger.log_err(f"powerd.x1201_low_battery: {e}")
+                powerd_vars["x1201_low_battery_excepted"] = True
+
+    def sttd_get_values():
+        global sttd_vars
+
+        # text
+        try:
+            sttd_vars["text"] = sttd.text()
+            sttd_vars["text_excepted"] = False
+        except Exception as e:
+            sttd_vars["text"] = None
+            if not sttd_vars["text_excepted"]:
+                logger.log_err(f"sttd.text: {e}")
+                sttd_vars["text_excepted"] = True
+
+        # lang
+        try:
+            sttd_vars["lang"] = sttd.lang()
+            sttd_vars["lang_excepted"] = False
+        except Exception as e:
+            sttd_vars["lang"] = "en" # default
+            if not sttd_vars["lang_excepted"]:
+                logger.log_err(f"sttd.lang: {e}")
+                sttd_vars["lang_excepted"] = True
+
+        # listening
+        try:
+            sttd_vars["listening"] = sttd.listening()
+            sttd_vars["listening_excepted"] = False
+        except Exception as e:
+            sttd_vars["listening"] = False
+            if not sttd_vars["listening_excepted"]:
+                logger.log_err(f"sttd.listening: {e}")
+                sttd_vars["listening_excepted"] = True
 
 except Exception as e:
     logger.log_fatal(e)
@@ -202,91 +280,71 @@ except Exception as e:
 # main loop, any exceptions based on 'Exception' here just be log as error
 while running:
     try:
-        sounds_path = jebot.BASE_SOUNDS_PATH + f"/{listen_lang}"
+        # update data
+        sounds_path = jebot.BASE_SOUNDS_PATH + f"/{sttd_vars["lang"]}"
         lst_map = dct_map["maps"]["school_hall"].copy() # get map from map.json
 
-        try:
-            sttd_text = sttd.text()
-        except Exception:
-            sttd_text = None
-            logger.log_err("sttd.text error")
-        try:
-            listen_lang = sttd.lang()
-        except Exception:
-            listen_lang = "en" # default
-            logger.log_err("sttd.lang error")
-        try:
-            listening = sttd.listening()
-        except Exception:
-            listening = False
-            logger.log_err("sttd.listening error")
+        # if we dont take data from cache file we will use default value
+        if not now_point:
+            now_point = dct_map["points"]["home"]["coordinates"] # default value
+        
+        if not vector:
+            vector = dct_map["points"]["home"]["vector"]  # default value
 
-        # powerd warnings
-        try:
-            ina219_low_battery = powerd.ina219_low_battery()
-        except Exception:
-            ina219_low_battery = False
-            logger.log_err("powerd.ina219_low_battery error")
-        try:
-            ina219_power_lost = powerd.ina219_power_lost()
-        except Exception:
-            ina219_power_lost = False
-            logger.log_err("powerd.ina219_power_lost error")
-        try:
-            x1201_low_battery = powerd.x1201_low_battery()
-        except Exception:
-            x1201_low_battery = False
-            logger.log_err("powerd.x1201_low_battery error")
+        sttd_get_values()
+        powerd_get_values()
 
-        # batteries warnings logic
-        if ina219_power_lost:
-            if not ina219_power_lost_timer or ina219_power_lost_timer <= time.time():
+
+        # powerd batteries warnings logic
+        if powerd_vars["ina219_power_lost"]:
+            if not powerd_vars["ina219_power_lost_timer"] or powerd_vars["ina219_power_lost_timer"] <= time.time():
                 # warning sound will added later
                 logger.log_warn("main battery power lost")
-                ina219_power_lost_timer = time.time() + 60 # 1.0 minute timer
+                powerd_vars["ina219_power_lost_timer"] = time.time() + 60 # 1.0 minute timer
         else:
-            ina219_power_lost_timer = 0 # reset the timer
+            powerd_vars["ina219_power_lost_timer"] = 0 # reset the timer
 
-        if ina219_low_battery:
-            if not ina219_low_battery_timer or ina219_low_battery_timer <= time.time():
+        if powerd_vars["ina219_low_battery"]:
+            if not powerd_vars["ina219_low_battery_timer"] or powerd_vars["ina219_low_battery_timer"] <= time.time():
                 # warning sound will added later
                 logger.log_warn("main battery is low")
-                ina219_low_battery_timer = time.time() + 120 # 2.0 minute
+                powerd_vars["ina219_low_battery_timer"] = time.time() + 120 # 2.0 minute
         else:
-            ina219_low_battery_timer = 0
+            powerd_vars["ina219_low_battery_timer"] = 0
 
-        if x1201_low_battery:
-            if not x1201_low_battery_timer or x1201_low_battery_timer <= time.time():
+        if powerd_vars["x1201_low_battery"]:
+            if not powerd_vars["x1201_low_battery_timer"] or powerd_vars["x1201_low_battery_timer"] <= time.time():
                 # critical warning sound will added later
                 logger.log_warn("backup battery is low!, the system will shutting down soon")
-                x1201_low_battery_timer = time.time() + 20 # 20 seconds timer becase this critical
+                powerd_vars["x1201_low_battery_timer"] = time.time() + 20 # 20 seconds timer becase this critical
         else:
-            x1201_low_battery_timer = 0
+            powerd_vars["x1201_low_battery_timer"] = 0
+
 
         # turn on the led if listening
-        if listening and not led_handled:
+        if sttd_vars["listening"] and not led_vars["led_handled"]:
             logger.log_info("listening")
             ledd.pattern_hearing()
-            led_handled = True
+            led_vars["led_handled"] = True
             logger.log_debug("led on 'hearing'")
         # turn off if handled from listening and not listening
-        elif not listening and led_handled and not child_pid and not error_led_start_time:
+        elif not sttd_vars["listening"] and led_vars["led_handled"] and not child_pid and not led_vars["error_led_start_time"]:
             logger.log_info("not listening")
             ledd.pattern_off()
-            led_handled = False
+            led_vars["led_handled"] = False
             logger.log_debug("led off")
 
-        if sttd_text:
-            logger.log_info(f"sttd_text: '{sttd_text}'")
-            if sttd_text in user_commands:
-                sound = user_commands[sttd_text]["sound"]
+        # get data from user_commands using sttd text
+        if sttd_vars["text"]:
+            logger.log_info(f"sttd_text: '{sttd_vars["text"]}'")
+            if sttd_vars["text"] in user_commands:
+                sound = user_commands[sttd_vars["text"]]["sound"]
 
                 if not goal_point:
-                    goal_point = user_commands[sttd_text]["point"]
+                    goal_point = user_commands[sttd_vars["text"]]["point"]
                     if isinstance(goal_point, str):
                         goal_vector = dct_map["points"][goal_point]["vector"]
                         goal_point = dct_map["points"][goal_point]["coordinates"]
-
 
                 if sound:
                     logger.log_debug(f"sound: {sound}")
@@ -296,50 +354,45 @@ while running:
                         child_pid = None
 
                     child_pid = play_sound(sound)
-                    logger.log_debug("sttd.listen_mute muted")
                     ledd.pattern_talking()
-                    led_handled = True
+                    led_vars["led_handled"] = True
                     logger.log_debug("led on 'talking'")
                 else:
                     logger.log_info("there is no sound")
 
             else:
-                logger.log_err(f"'{sttd_text}' not in user_commands")
+                logger.log_err(f"'{sttd_vars["text"]}' not in user_commands")
 
-        # clean child process if finished and close led if it on and unmute the mic
+        # clean child process if finished and close led if it on and unmute sttd
         if child_pid and os.waitpid(child_pid, os.WNOHANG)[0]:
             child_pid = None
             logger.log_debug("sound ended")
             sttd.listen_mute(False)
             logger.log_debug("sttd.listen_mute unmuted")
-            if led_handled:
+            if led_vars["led_handled"]:
                 ledd.pattern_off()
-                led_handled = False
+                led_vars["led_handled"] = False
                 logger.log_debug("led off")
 
-        if error_led_start_time and led_handled and error_led_start_time <= time.time():
+        # temporary error led timer until error sound
+        if led_vars["error_led_start_time"] and led_vars["led_handled"] and led_vars["error_led_start_time"] <= time.time():
             logger.log_debug("led error timeouted, led off")
             ledd.pattern_off()
-            error_led_start_time = 0
-            led_handled = False
+            led_vars["error_led_start_time"] = 0
+            led_vars["led_handled"] = False
 
-        # if we dont take data from cache file we will use default value
-        if not now_point:
-            now_point = dct_map["points"]["home"]["coordinates"] # default value
-        
-        if not vector:
-            vector = dct_map["points"]["home"]["vector"]  # default value
 
+        # moving logic
         if goal_point and not child_pid: # do not move while speaking
             ledd.pattern_moving()
-            led_handled = True
+            led_vars["led_handled"] = True
             logger.log_debug("led on 'moving'")
             while goal_point and ((now_point[0] != goal_point[0]) or (now_point[1] != goal_point[1])) and running: 
                 way = control.command(lst_points=control.path(Map=lst_map,start_point=now_point,end_point=goal_point),vector=vector)
                 keys = {MOVE_FORWARD:"MOVE_FORWARD",TURN_LEFT:"TURN_LEFT",TURN_RIGHT:"TURN_RIGHT"} # dict keys for convert each num with it command
 
                 if way is None:
-                    logger.errrr("there is no way")
+                    logger.log_err("there is no way")
                     break
 
                 command_ptr = 0 # pointer to current command in the robots
@@ -356,8 +409,8 @@ while running:
                         # error sound will added later
                         # turn on led red color (error) for 5 seconds
                         ledd.pattern_error()
-                        led_handled = True
-                        error_led_start_time = time.time() + 5
+                        led_vars["led_handled"] = True
+                        led_vars["error_led_start_time"] = time.time() + 5
                         logger.log_debug("led on 'error'")
                         break
 
@@ -405,8 +458,8 @@ while running:
                             # error sound will added later
 
                             ledd.pattern_error()
-                            led_handled = True
-                            error_led_start_time = time.time() + 5
+                            led_vars["led_handled"] = True
+                            led_vars["error_led_start_time"] = time.time() + 5
                             logger.log_debug("led on 'error'")
 
                             break
@@ -439,9 +492,9 @@ while running:
                 goal_point = None # after arriving at the goal_point , change gaol_points to None
                 goal_vector = None
 
-                if not error_led_start_time and led_handled:
+                if not led_vars["error_led_start_time"] and led_vars["led_handled"]:
                     ledd.pattern_off()
-                    led_handled = False
+                    led_vars["led_handled"] = False
                     logger.log_debug("led off")
 
         time.sleep(0.01)
@@ -452,7 +505,7 @@ while running:
 # exiting / cleaning here
 try:
     save_point(current_point=now_point,vector=vector)
-    if led_handled:
+    if led_vars["led_handled"]:
         ledd.pattern_off()
 except Exception as e:
     logger.log_err(f"exit: {e}", file=sys.stderr, flush=True)
