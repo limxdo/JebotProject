@@ -8,60 +8,25 @@ sys.dont_write_bytecode = True
 # (jebot.py shadows jebot/ otherwise)
 del sys.path[0]
 
+import jebot
+import jebot.logger as logger
+import jebot.control as control
+import jebot.led_patterns as led_patterns
+import jebot.motord as motord
+import jebot.powerd as powerd
+import jebot.sttd as sttd
+
 import os
 import signal
 import json
 import time
 import numpy as np
-import jebot.control as control
-import jebot.led_patterns as led_patterns
 
 
-# Constants
-# jebot data paths
-CACHE_PATH = "/var/cache/jebot"
-VAR_PATH   = "/var/lib/jebot"
-SHARE_PATH = "/usr/local/share/jebot" # read only data
-
-# general
-USER_COMMANDS_FILE = SHARE_PATH + "/user_commands.json"
-BASE_SOUNDS_PATH = SHARE_PATH + "/sounds"
-
-# motord
-MOTORD_CMD_FIFO    = "/run/jebot/motord/cmd"
-MOTORD_REPLY_FIFO = "/run/jebot/motord/reply"
-
-
-# powerd
-POWERD_INA219_VBUS    = "/run/jebot/powerd/ina219/bus_voltage"
-POWERD_INA219_VSHUNT  = "/run/jebot/powerd/ina219/shunt_voltage"
-POWERD_INA219_CURRENT = "/run/jebot/powerd/ina219/current"
-POWERD_INA219_POWER   = "/run/jebot/powerd/ina219/power"
-
-# X1201
-POWERD_X1201_VOLTAGE  = "/run/jebot/powerd/x1201/voltage"
-PWOERD_X1201_CAPACITY = "/run/jebot/powerd/x1201/capacity"
-
-# battery warnings
-POWERD_INA219_LOW_BATTERY = "/run/jebot/powerd/ina219/low_battery"
-POWERD_INA219_POWER_LOST  = "/run/jebot/powerd/ina219/power_lost"
-POWERD_X1201_LOW_BATTERY  = "/run/jebot/powerd/x1201/low_battery"
-
-
-# ultrasonicd
-ULTRASONICD_FRONT_RIGHT = "/run/jebot/ultrasonicd/front_right"
-ULTRASONICD_FRONT_LEFT  = "/run/jebot/ultrasonicd/front_left"
-
-# sttd
-STTD_LISTENING_FILE   = "/run/jebot/sttd/listening"
-STTD_TEXT_FILE        = "/run/jebot/sttd/text"
-STTD_LANG_FILE        = "/run/jebot/sttd/lang"
-STTD_LISTEN_MUTE_FILE = "/run/jebot/sttd/listen_mute"
-
-# map
-MAP_SHARE_PATH = SHARE_PATH + "/map"
+# map constants
+MAP_SHARE_PATH = jebot.SHARE_PATH + "/map"
 MAP_SHARE_FILE = MAP_SHARE_PATH + "/map.json"
-MAP_STATE_FILE = VAR_PATH + "/cache_points.json"
+MAP_STATE_FILE = jebot.VAR_PATH + "/cache_points.json"
 
 # constants for motord commands, for less RAM used
 MOVE_FORWARD = 1
@@ -74,8 +39,10 @@ try:
     # init vars
     running = True # main loop condition
     child_pid = None
-    user_cmd = None
+    sounds_path = None
+    sttd_text = None
     listening = False
+    listen_lang = None
     led_handled = False
     error_led_start_time = 0 # temporary time var until add error sound later
     ina219_low_battery = False
@@ -92,67 +59,15 @@ try:
     signal.signal(signal.SIGPIPE, signal.SIG_IGN)
 
     # waiting the daemons to starting (when program run's in boot)
-    print("waiting for the daemons...", flush=True)
+    logger.log_info("waiting for the daemons...")
     time.sleep(3) # 3 seconds to aviod any problems
-
-
-    def sttd_is_listening():
-        with open(STTD_LISTENING_FILE, 'r') as f:
-            return bool(int(f.read().strip()))
-
-    # function to get user command from sttd
-    def sttd_get_user_command():
-        cmd = None
-
-        # temporary fix: check size before read to avoid losing commands
-        # written by sttd between the read and clear
-        if os.path.getsize(STTD_TEXT_FILE) > 0:
-            with open(STTD_TEXT_FILE, 'r') as f:
-                cmd = f.read().strip()
-
-            # temporary method to delete the command after reading it (this will be changed later).
-            with open(STTD_TEXT_FILE, 'w') as f:
-                f.write("")
-
-        return cmd
-
-    def sttd_get_listen_lang():
-        with open(STTD_LANG_FILE, 'r') as f:
-            return f.read().strip()
-
-    # sttd listening mute control
-    def sttd_listen_mute(mute:bool):
-        try:
-            with open(STTD_LISTEN_MUTE_FILE, 'w') as f:
-                f.write(f"{int(mute)}\n")
-        except FileNotFoundError:
-            pass # ignore it
-
-    listen_lang = sttd_get_listen_lang()
-    sounds_path = BASE_SOUNDS_PATH + f"/{listen_lang}"
-
-    # powerd
-    def powerd_ina219_low_battery():
-        with open(POWERD_INA219_LOW_BATTERY, 'r') as f:
-            return bool(int(f.read().strip()))
-
-    def powerd_ina219_power_lost():
-        with open(POWERD_INA219_POWER_LOST, 'r') as f:
-            return bool(int(f.read().strip()))
-
-    def powerd_x1201_low_battery():
-        # if this function return's True, this is critical warning! the system will be shutting down soon by powerd
-        # becase the backup battery is very low
-        with open(POWERD_X1201_LOW_BATTERY, 'r') as f:
-            return bool(int(f.read().strip()))
-
 
     # function to play sound from sounds_path using aplay as child process without wait
     def play_sound(sound_name:str, device="default") -> int:
         if not os.path.exists(f"{sounds_path}/{sound_name}"):
             raise FileNotFoundError(f"sound: {sounds_path}/{sound_name} not found")
 
-        sttd_listen_mute(True)
+        sttd.listen_mute(True)
 
         pid = os.fork()
 
@@ -187,10 +102,10 @@ try:
     def send(command : int,distance=40,angel=90) -> str:
         """func will send to pipe file ((FIFO) on unix & (based-like)) the command to motord.c """
         keys_convertors = {MOVE_FORWARD:f"MOVE_FORWARD {distance} --reply",TURN_LEFT:f"TURN_LEFT {angel} --reply",TURN_RIGHT:f"TURN_RIGHT {angel} --reply",MOVE_BACKWARD:f"MOVE_BACKWARD {distance} --reply" } # var contain all command and their num
-        with open(MOTORD_CMD_FIFO,"w") as pipe: # open send pipe file
+        with open(motord.CMD_FIFO,"w") as pipe: # open send pipe file
             pipe.write(keys_convertors[command]) # write the command on the pipe
         
-        with open(MOTORD_REPLY_FIFO,"r") as pipe: # open reply pipe file
+        with open(motord.REPLY_FIFO,"r") as pipe: # open reply pipe file
             replay = pipe.read() # read the reply
             replay.strip() # remove \n from the reply
             return replay
@@ -236,7 +151,7 @@ try:
 
 
     # load USER_COMMANDS_FILE
-    with open(USER_COMMANDS_FILE, "r") as f:
+    with open(jebot.USER_COMMANDS_FILE, "r") as f:
         user_commands = json.load(f)
 
     # read map.json file to get map of the plase & points
@@ -245,13 +160,13 @@ try:
         dct_map["maps"]["school_hall"] = np.array(dct_map["maps"]["school_hall"],dtype=np.int8)
 
     # create paths
-    if not os.path.exists(CACHE_PATH):
-        os.mkdir(CACHE_PATH, 0o755)
-    os.chmod(CACHE_PATH, 0o755)
+    if not os.path.exists(jebot.CACHE_PATH):
+        os.mkdir(jebot.CACHE_PATH, 0o755)
+    os.chmod(jebot.CACHE_PATH, 0o755)
 
-    if not os.path.exists(VAR_PATH):
-        os.mkdir(VAR_PATH, 0o755)
-    os.chmod(VAR_PATH, 0o755)
+    if not os.path.exists(jebot.VAR_PATH):
+        os.mkdir(jebot.VAR_PATH, 0o755)
+    os.chmod(jebot.VAR_PATH, 0o755)
 
     # The order of the vars here is important !!! 
     goal_point = None 
@@ -265,9 +180,9 @@ try:
         vector = dct_state["vector"]
         now_point = dct_state["current_point"]
     else:
-        print("there is no cache file (you can ignore it).",flush=True)
+        logger.log_info("there is no cache file")
 
-    sttd_listen_mute(False) # default
+    sttd.listen_mute(False) # default
 
     # init & get values
     ina219_low_battery = False
@@ -280,54 +195,54 @@ try:
     x1201_low_battery_timer = 0
 
 except Exception as e:
-    print(f"FATAL ERROR: {e}", file=sys.stderr, flush=True)
+    logger.log_fatal(e)
     sys.exit(1)
 
 
-# main loop, any exceptions based on 'Exception' here just be print as error log
+# main loop, any exceptions based on 'Exception' here just be log as error
 while running:
     try:
-        sounds_path = BASE_SOUNDS_PATH + f"/{listen_lang}"
+        sounds_path = jebot.BASE_SOUNDS_PATH + f"/{listen_lang}"
         lst_map = dct_map["maps"]["school_hall"].copy() # get map from map.json
 
         try:
-            user_cmd = sttd_get_user_command()
+            sttd_text = sttd.text()
         except Exception:
-            user_cmd = None
-            print("sttd_get_user_command error", flush=True, file=sys.stderr)
+            sttd_text = None
+            logger.log_err("sttd.text error")
         try:
-            listen_lang = sttd_get_listen_lang()
+            listen_lang = sttd.lang()
         except Exception:
             listen_lang = "en" # default
-            print("sttd_get_listen_lang error", flush=True, file=sys.stderr)
+            logger.log_err("sttd.lang error")
         try:
-            listening = sttd_is_listening()
+            listening = sttd.listening()
         except Exception:
             listening = False
-            print("sttd_is_listening error", flush=True, file=sys.stderr)
+            logger.log_err("sttd.listening error")
 
         # powerd warnings
         try:
-            ina219_low_battery = powerd_ina219_low_battery()
+            ina219_low_battery = powerd.ina219_low_battery()
         except Exception:
             ina219_low_battery = False
-            print("powerd_ina219_low_battery error", flush=True, file=sys.stderr)
+            logger.log_err("powerd.ina219_low_battery error")
         try:
-            ina219_power_lost = powerd_ina219_power_lost()
+            ina219_power_lost = powerd.ina219_power_lost()
         except Exception:
             ina219_power_lost = False
-            print("powerd_ina219_power_lost error", flush=True, file=sys.stderr)
+            logger.log_err("powerd.ina219_power_lost error")
         try:
-            x1201_low_battery = powerd_x1201_low_battery()
+            x1201_low_battery = powerd.x1201_low_battery()
         except Exception:
             x1201_low_battery = False
-            print("powerd_x1201_low_battery error", flush=True, file=sys.stderr)
+            logger.log_err("powerd.x1201_low_battery error")
 
         # batteries warnings logic
         if ina219_power_lost:
             if not ina219_power_lost_timer or ina219_power_lost_timer <= time.time():
                 # warning sound will added later
-                print("main battery power lost", flush=True)
+                logger.log_warn("main battery power lost")
                 ina219_power_lost_timer = time.time() + 60 # 1.0 minute timer
         else:
             ina219_power_lost_timer = 0 # reset the timer
@@ -335,7 +250,7 @@ while running:
         if ina219_low_battery:
             if not ina219_low_battery_timer or ina219_low_battery_timer <= time.time():
                 # warning sound will added later
-                print("main battery is low", flush=True)
+                logger.log_warn("main battery is low")
                 ina219_low_battery_timer = time.time() + 120 # 2.0 minute
         else:
             ina219_low_battery_timer = 0
@@ -343,67 +258,67 @@ while running:
         if x1201_low_battery:
             if not x1201_low_battery_timer or x1201_low_battery_timer <= time.time():
                 # critical warning sound will added later
-                print("backup battery is low!, the system will shutting down soon", flush=True)
+                logger.log_warn("backup battery is low!, the system will shutting down soon")
                 x1201_low_battery_timer = time.time() + 20 # 20 seconds timer becase this critical
         else:
             x1201_low_battery_timer = 0
 
         # turn on the led if listening
         if listening and not led_handled:
-            print("listening", flush=True)
+            logger.log_info("listening")
             led_patterns.hearing()
             led_handled = True
-            print("led on 'hearing'", flush=True)
+            logger.log_debug("led on 'hearing'")
         # turn off if handled from listening and not listening
         elif not listening and led_handled and not child_pid and not error_led_start_time:
-            print("not listening", flush=True)
+            logger.log_info("not listening")
             led_patterns.off()
             led_handled = False
-            print("led off", flush=True)
+            logger.log_debug("led off")
 
-        if user_cmd:
-            print(f"user command: '{user_cmd}'", flush=True)
-            if user_cmd in user_commands:
-                sound = user_commands[user_cmd]["sound"]
+        if sttd_text:
+            logger.log_info(f"sttd_text: '{sttd_text}'")
+            if sttd_text in user_commands:
+                sound = user_commands[sttd_text]["sound"]
 
                 if not goal_point:
-                    goal_point = user_commands[user_cmd]["point"]
+                    goal_point = user_commands[sttd_text]["point"]
                     if isinstance(goal_point, str):
                         goal_vector = dct_map["points"][goal_point]["vector"]
                         goal_point = dct_map["points"][goal_point]["coordinates"]
 
 
                 if sound:
-                    print(f"sound: {sound}", flush=True)
+                    logger.log_debug(f"sound: {sound}")
                     if child_pid:
                         os.kill(child_pid, signal.SIGTERM)
                         os.waitpid(child_pid, 0)
                         child_pid = None
 
                     child_pid = play_sound(sound)
-                    print("mic muted", flush=True)
+                    logger.log_debug("sttd.listen_mute muted")
                     led_patterns.talking()
                     led_handled = True
-                    print("led on 'talking'", flush=True)
+                    logger.log_debug("led on 'talking'")
                 else:
-                    print("there is no sound", flush=True)
+                    logger.log_info("there is no sound")
 
             else:
-                print(f"'{user_cmd}' not in user_commands", file=sys.stderr, flush=True)
+                logger.log_err(f"'{sttd_text}' not in user_commands")
 
         # clean child process if finished and close led if it on and unmute the mic
         if child_pid and os.waitpid(child_pid, os.WNOHANG)[0]:
             child_pid = None
-            print("sound ended", flush=True)
-            sttd_listen_mute(False)
-            print("mic unmuted", flush=True)
+            logger.log_debug("sound ended")
+            sttd.listen_mute(False)
+            logger.log_debug("sttd.listen_mute unmuted")
             if led_handled:
                 led_patterns.off()
                 led_handled = False
-                print("led off", flush=True)
+                logger.log_debug("led off")
 
         if error_led_start_time and led_handled and error_led_start_time <= time.time():
-            print("led error timeouted, led off", flush=True)
+            logger.log_debug("led error timeouted, led off")
             led_patterns.off()
             error_led_start_time = 0
             led_handled = False
@@ -418,13 +333,13 @@ while running:
         if goal_point and not child_pid: # do not move while speaking
             led_patterns.moving()
             led_handled = True
-            print("led on 'moving'", flush=True)
+            logger.log_debug("led on 'moving'")
             while goal_point and ((now_point[0] != goal_point[0]) or (now_point[1] != goal_point[1])) and running: 
                 way = control.command(lst_points=control.path(Map=lst_map,start_point=now_point,end_point=goal_point),vector=vector)
                 keys = {MOVE_FORWARD:"MOVE_FORWARD",TURN_LEFT:"TURN_LEFT",TURN_RIGHT:"TURN_RIGHT"} # dict keys for convert each num with it command
 
                 if way is None:
-                    print("there is no way (you can ignore it)",flush=True)
+                    logger.errrr("there is no way")
                     break
 
                 command_ptr = 0 # pointer to current command in the robots
@@ -436,14 +351,14 @@ while running:
                     try:
                         reply = send(command=way[command_ptr]) # send command & get replay
                     except Exception as e:
-                        print(f"motord error: {e}", flush=True, file=sys.stderr)
+                        logger.log_err(f"motord error: {e}", flush=True, file=sys.stderr)
                         goal_point = None
                         # error sound will added later
                         # turn on led red color (error) for 5 seconds
                         led_patterns.error()
                         led_handled = True
                         error_led_start_time = time.time() + 5
-                        print("led on 'error'", flush=True)
+                        logger.log_debug("led on 'error'")
                         break
 
                     reply = reply.split()
@@ -486,13 +401,13 @@ while running:
                         
                         case "FAILED":
                             goal_point = None
-                            print(f"motord fatal error: {' '.join(reply)}", flush=True, file=sys.stderr)
+                            logger.log_err(f"motord fatal error: {' '.join(reply)}")
                             # error sound will added later
 
                             led_patterns.error()
                             led_handled = True
                             error_led_start_time = time.time() + 5
-                            print("led on 'error'", flush=True)
+                            logger.log_debug("led on 'error'")
 
                             break
             else:
@@ -527,11 +442,11 @@ while running:
                 if not error_led_start_time and led_handled:
                     led_patterns.off()
                     led_handled = False
-                    print("led off", flush=True)
+                    logger.log_debug("led off")
 
         time.sleep(0.01)
     except Exception as e:
-        print(f"error: {e}", file=sys.stderr, flush=True)
+        logger.log_err(e)
 
 
 # exiting / cleaning here
@@ -540,6 +455,6 @@ try:
     if led_handled:
         led_patterns.off()
 except Exception as e:
-    print(f"exit error: {e}", file=sys.stderr, flush=True)
+    logger.log_err(f"exit: {e}", file=sys.stderr, flush=True)
 
 sys.exit(0)

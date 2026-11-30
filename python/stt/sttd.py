@@ -7,25 +7,27 @@ sys.dont_write_bytecode = True
 # (jebot.py shadows jebot/ otherwise)
 del sys.path[0]
 
+import jebot
+import jebot.logger as logger
+import jebot.ultrasonicd as ultrasonicd
+import jebot.motord as motord
 import jebot.stt as stt
+
 import os
 import signal
 from time import sleep
 import json
 
-# Base Paths
-RUNTIME_PATH  = "/run/jebot"
-STT_DATA_PATH = "/usr/local/share/jebot/stt"
-VAR_PATH      = "/var/lib/jebot"
+# constants
+STT_DATA_PATH = jebot.SHARE_PATH + "/stt"
 
-# Fork Paths
-STTD_RUNTIME_PATH     = RUNTIME_PATH + "/sttd"
+STTD_RUNTIME_PATH     = jebot.RUNTIME_PATH + "/sttd"
 STTD_PID_PATH         = STTD_RUNTIME_PATH + "/pid"
 STTD_LISTENING_FILE   = STTD_RUNTIME_PATH + "/listening"
 STTD_TEXT_FILE        = STTD_RUNTIME_PATH + "/text"
 STTD_LANG_FILE        = STTD_RUNTIME_PATH + "/lang"
 STTD_LISTEN_MUTE_FILE = STTD_RUNTIME_PATH + "/listen_mute"
-STTD_LAST_LANG_FILE   = VAR_PATH + "/last_lang"
+STTD_LAST_LANG_FILE   = jebot.VAR_PATH + "/last_lang"
 STT_MODELS_PATH       = STT_DATA_PATH + "/models"
 STTD_DATA_FILE        = STT_DATA_PATH + "/simple_data.json"
 
@@ -53,17 +55,17 @@ try:
     Lang = None
 
     # paths
-    if not os.path.exists(RUNTIME_PATH):
-        os.mkdir(RUNTIME_PATH, 0o755);
-    os.chmod(RUNTIME_PATH, 0o755)
+    if not os.path.exists(jebot.RUNTIME_PATH):
+        os.mkdir(jebot.RUNTIME_PATH, 0o755);
+    os.chmod(jebot.RUNTIME_PATH, 0o755)
 
     if not os.path.exists(STTD_RUNTIME_PATH):
         os.mkdir(STTD_RUNTIME_PATH, 0o755)
     os.chmod(STTD_RUNTIME_PATH, 0o755)
 
-    if not os.path.exists(VAR_PATH):
-        os.mkdir(VAR_PATH, 0o755)
-    os.chmod(VAR_PATH, 0o755)
+    if not os.path.exists(jebot.VAR_PATH):
+        os.mkdir(jebot.VAR_PATH, 0o755)
+    os.chmod(jebot.VAR_PATH, 0o755)
 
     # listening
     def set_listening(listen:bool):
@@ -95,21 +97,18 @@ try:
             listen_mute = False
 
         try:
-            with open("/run/jebot/motord/motors_state", 'r') as f:
-                motors_state = f.read().strip()
+            motors_state = motord.motors_state()
         except FileNotFoundError:
-            motors_state = "idle" # default
+            motors_state = motord.MOTORS_STATE_IDLE # default
 
         try:
-            with open("/run/jebot/ultrasonicd/front_right", 'r') as f:
-                right = float(f.read().strip())
-            with open("/run/jebot/ultrasonicd/front_left", 'r') as f:
-                left = float(f.read().strip())
+            right = ultrasonicd.front_right_distance()
+            left = ultrasonicd.front_left_distance()
         except FileNotFoundError:
             right = 0.0
             left = 0.0
 
-        if not listen_mute and ((right > 0.0 and right <= LISTENING_DISTANCE) or (left > 0.0 and left <= LISTENING_DISTANCE)) and motors_state == "idle":
+        if not listen_mute and ((right != ultrasonicd.ULTRASONIC_OUT_OF_RANGE and right <= LISTENING_DISTANCE) or (left != ultrasonicd.ULTRASONIC_OUT_OF_RANGE and left <= LISTENING_DISTANCE)) and motors_state == motord.MOTORS_STATE_IDLE:
             set_listening(True)
             return True
 
@@ -163,7 +162,7 @@ try:
     stt.load_model(f"{STT_MODELS_PATH}/ar", "ar")
 
 except Exception as e:
-    print(f"FATAL ERROR: {e}", file=sys.stderr, flush=True)
+    logger.log_fatal(e)
     sys.exit(1)
 
 
@@ -179,15 +178,15 @@ while running:
         if isinstance(RandomText, str):
             key = stt.simple(RandomText, data[Lang])
             if key and key in data[Lang]:
-                print(data[Lang][key], flush=True)
+                logger.log_info(f"text: {data[Lang][key]}")
                 write_text(f"{data[Lang][key]}\n")
 
                 if data[Lang][key] == "CHANGE_LANG":
                     if Lang == "ar":
-                        print(f"changed language from {Lang} to en", flush=True)
+                        logger.log_info(f"changed language from {Lang} to en")
                         Lang = "en"
                     elif Lang == "en":
-                        print(f"changed language from {Lang} to ar", flush=True)
+                        logger.log_info(f"changed language from {Lang} to ar")
                         Lang = "ar"
 
                     with open(STTD_LANG_FILE, 'w') as f:
@@ -196,12 +195,12 @@ while running:
                         f.write(Lang + '\n')
 
             else:
+                logger.log_info("text: NOT_UNDERSTAND")
                 write_text("NOT_UNDERSTAND\n")
-                print("NOT_UNDERSTAND", flush=True)
 
         sleep(0.01)
     except Exception as e:
-        print(f"ERROR: {e}", file=sys.stderr, flush=True)
+        logger.log_err(e)
 
 # exit
 try:
