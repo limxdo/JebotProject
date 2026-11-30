@@ -11,7 +11,7 @@ del sys.path[0]
 import jebot
 import jebot.logger as logger
 import jebot.control as control
-import jebot.led_patterns as led_patterns
+import jebot.ledd as ledd
 import jebot.motord as motord
 import jebot.powerd as powerd
 import jebot.sttd as sttd
@@ -266,13 +266,13 @@ while running:
         # turn on the led if listening
         if listening and not led_handled:
             logger.log_info("listening")
-            led_patterns.hearing()
+            ledd.pattern_hearing()
             led_handled = True
             logger.log_debug("led on 'hearing'")
         # turn off if handled from listening and not listening
         elif not listening and led_handled and not child_pid and not error_led_start_time:
             logger.log_info("not listening")
-            led_patterns.off()
+            ledd.pattern_off()
             led_handled = False
             logger.log_debug("led off")
 
@@ -297,7 +297,7 @@ while running:
 
                     child_pid = play_sound(sound)
                     logger.log_debug("sttd.listen_mute muted")
-                    led_patterns.talking()
+                    ledd.pattern_talking()
                     led_handled = True
                     logger.log_debug("led on 'talking'")
                 else:
@@ -313,13 +313,13 @@ while running:
             sttd.listen_mute(False)
             logger.log_debug("sttd.listen_mute unmuted")
             if led_handled:
-                led_patterns.off()
+                ledd.pattern_off()
                 led_handled = False
                 logger.log_debug("led off")
 
         if error_led_start_time and led_handled and error_led_start_time <= time.time():
             logger.log_debug("led error timeouted, led off")
-            led_patterns.off()
+            ledd.pattern_off()
             error_led_start_time = 0
             led_handled = False
 
@@ -331,7 +331,7 @@ while running:
             vector = dct_map["points"]["home"]["vector"]  # default value
 
         if goal_point and not child_pid: # do not move while speaking
-            led_patterns.moving()
+            ledd.pattern_moving()
             led_handled = True
             logger.log_debug("led on 'moving'")
             while goal_point and ((now_point[0] != goal_point[0]) or (now_point[1] != goal_point[1])) and running: 
@@ -355,7 +355,7 @@ while running:
                         goal_point = None
                         # error sound will added later
                         # turn on led red color (error) for 5 seconds
-                        led_patterns.error()
+                        ledd.pattern_error()
                         led_handled = True
                         error_led_start_time = time.time() + 5
                         logger.log_debug("led on 'error'")
@@ -404,7 +404,7 @@ while running:
                             logger.log_err(f"motord fatal error: {' '.join(reply)}")
                             # error sound will added later
 
-                            led_patterns.error()
+                            ledd.pattern_error()
                             led_handled = True
                             error_led_start_time = time.time() + 5
                             logger.log_debug("led on 'error'")
@@ -440,7 +440,7 @@ while running:
                 goal_vector = None
 
                 if not error_led_start_time and led_handled:
-                    led_patterns.off()
+                    ledd.pattern_off()
                     led_handled = False
                     logger.log_debug("led off")
 
@@ -453,7 +453,7 @@ while running:
 try:
     save_point(current_point=now_point,vector=vector)
     if led_handled:
-        led_patterns.off()
+        ledd.pattern_off()
 except Exception as e:
     logger.log_err(f"exit: {e}", file=sys.stderr, flush=True)
 
