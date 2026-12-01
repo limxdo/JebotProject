@@ -1,6 +1,7 @@
 #include "../include/runtime.h"
 #include "../include/logger.h"
 #include "../include/gpio_chardev.h"
+#include "../include/timer.h"
 
 #include <linux/i2c-dev.h>
 #include <sys/ioctl.h>
@@ -81,8 +82,10 @@ volatile bool running = true;
 
 #define INA219_CALIBRATION (INA219_CAL_FACTOR / (INA219_CURRENT_LSB * RSHUNT))
 
-/* low voltage value */
+/* low voltage warning */
 #define INA219_BATTERY_LOW_VOLTAGE 11.0f
+#define INA219_BATTERY_LOW_VOLTAGE_TIMER_MS 1000
+#define INA219_BATTERY_POWER_LOST_TIMER_MS 500
 
 struct ina219 {
     int i2c_fd;
@@ -98,8 +101,15 @@ struct ina219 {
     float current_A;
     float power_W;
 
+    bool vshunt_error_logged;
+    bool vbus_error_logged;
+    bool current_error_logged;
+    bool power_error_logged;
+
     bool low_battery;
     bool power_lost;
+    uint64_t low_battery_timer;
+    uint64_t power_lost_timer;
 };
 
 int ina219_set_config(int fd, uint16_t config) {
@@ -246,8 +256,10 @@ int ina219_get_power(int fd, float lsb, float *out) {
 #define X1201_CHARGING_CTRL_GPIO 16 // if write HIGH: disable charging, if write LOW: enable charging
 
 /* low & critical voltage value */
-#define X1201_CRITICAL_SHUTDOWN_VOLTAGE 3.4f
-#define X1201_LOW_VOLTAGE               3.6f
+#define X1201_BATTERY_CRITICAL_SHUTDOWN_VOLTAGE 3.4f
+#define X1201_BATTERY_LOW_VOLTAGE               3.6f
+#define X1201_BATTERY_CRITICAL_SHUTDOWN_VOLTAGE_TIMER_MS 1000
+#define X1201_BATTERY_LOW_VOLTAGE_TIMER_MS               1000
 
 struct x1201 {
     int i2c_fd;
@@ -256,7 +268,13 @@ struct x1201 {
     float capacity;
     int8_t charging;
 
+    bool voltage_error_logged;
+    bool capacity_error_logged;
+    bool charging_error_logged;
+
     bool low_battery;
+    uint64_t low_battery_timer;
+    uint64_t critical_shutdown_timer;
 };
 
 int x1201_get_capacity(int fd, float *out) {
@@ -414,100 +432,186 @@ int main(void) {
     runtime_write_atomic(INA219_LOW_BATTERY_PATH, 0644, "%d\n", 0);
     runtime_write_atomic(X1201_LOW_BATTERY_PATH, 0644, "%d\n", 0);
 
+    uint64_t now = 0; // now time
+
     while (running) {
+        now = timer_now(TIMER_MS); // update now time
+
         /* INA219 */
         if (ina219_get_vshunt(ina219.i2c_fd, &ina219.vshunt_mV) < 0) {
-            log_err("i2c failed: %s\n", strerror(errno));
-            runtime_write_atomic(INA219_VSHUNT_PATH, 0644, "error\n");
+            if (!ina219.vshunt_error_logged) {
+                log_err("ina219_get_vshunt i2c failed: %s\n", strerror(errno));
+                ina219.vshunt_error_logged = true;
+                runtime_write_atomic(INA219_VSHUNT_PATH, 0644, "error\n");
+            }
         } else {
+            ina219.vshunt_error_logged = false;
             runtime_write_atomic(INA219_VSHUNT_PATH, 0644, "%.3f\n", ina219.vshunt_mV);
         }
 
         if (ina219_get_vbus(ina219.i2c_fd, &ina219.vbus_V) < 0) {
-            log_err("i2c failed: %s\n", strerror(errno));
-            runtime_write_atomic(INA219_VBUS_PATH, 0644, "error\n");
+            if (!ina219.vbus_error_logged) {
+                log_err("ina219_get_vbus i2c failed: %s\n", strerror(errno));
+                ina219.vbus_error_logged = true;
+                runtime_write_atomic(INA219_VBUS_PATH, 0644, "error\n");
+
+                /* reset all */
+                ina219.low_battery = false;
+                ina219.low_battery_timer = 0;
+                ina219.power_lost = false;
+                ina219.power_lost_timer = 0;
+                runtime_write_atomic(INA219_POWER_LOST_PATH, 0644, "%d\n", 0);
+                runtime_write_atomic(INA219_LOW_BATTERY_PATH, 0644, "%d\n", 0);
+            }
         } else {
+            ina219.vbus_error_logged = false;
             runtime_write_atomic(INA219_VBUS_PATH, 0644, "%.3f\n", ina219.vbus_V);
 
             /* battery warnings */
             if (ina219.vbus_V < 6.0f) {
-                if (!ina219.power_lost) { // write & log once
-                    log_warn("ina219 battery power lost\n");
-                    ina219.power_lost = true;
-                    runtime_write_atomic(INA219_POWER_LOST_PATH, 0644, "%d\n", 1);
-                    ina219.low_battery = false;
-                    runtime_write_atomic(INA219_LOW_BATTERY_PATH, 0644, "%d\n", 0);
+                if (!ina219.power_lost_timer) {
+                    ina219.power_lost_timer = now + INA219_BATTERY_POWER_LOST_TIMER_MS;
+                }
+                else {
+                    if (!ina219.power_lost) {
+                        if (ina219.power_lost_timer <= now) {
+                            log_warn("ina219 battery power lost\n");
+                            ina219.power_lost = true;
+                            runtime_write_atomic(INA219_POWER_LOST_PATH, 0644, "%d\n", 1);
+                            ina219.low_battery = false;
+                            runtime_write_atomic(INA219_LOW_BATTERY_PATH, 0644, "%d\n", 0);
+                        }
+                    }
                 }
             }
             else {
-                ina219.power_lost = false;
-                runtime_write_atomic(INA219_POWER_LOST_PATH, 0644, "%d\n", 0);
+                ina219.power_lost_timer = 0;
+                if (ina219.power_lost) {
+                    ina219.power_lost = false;
+                    runtime_write_atomic(INA219_POWER_LOST_PATH, 0644, "%d\n", 0);
+                }
 
                 if (ina219.vbus_V <= INA219_BATTERY_LOW_VOLTAGE) {
-                    if (!ina219.low_battery) {
-                        log_warn("ina219 battery low voltage\n");
-                        ina219.low_battery = true;
-                        runtime_write_atomic(INA219_LOW_BATTERY_PATH, 0644, "%d\n", 1);
+                    if (!ina219.low_battery_timer) {
+                        ina219.low_battery_timer = now + INA219_BATTERY_LOW_VOLTAGE_TIMER_MS;
+                    }
+                    else {
+                        if (!ina219.low_battery) {
+                            if (ina219.low_battery_timer <= now) {
+                                log_warn("ina219 battery low voltage\n");
+                                ina219.low_battery = true;
+                                runtime_write_atomic(INA219_LOW_BATTERY_PATH, 0644, "%d\n", 1);
+                            }
+                       }
                     }
                 }
                 else {
-                    ina219.low_battery = false;
-                    runtime_write_atomic(INA219_LOW_BATTERY_PATH, 0644, "%d\n", 0);
+                    ina219.low_battery_timer = 0;
+                    if (ina219.low_battery) {
+                        ina219.low_battery = false;
+                        runtime_write_atomic(INA219_LOW_BATTERY_PATH, 0644, "%d\n", 0);
+                    }
                 }
             }
         }
 
         if (ina219_get_current(ina219.i2c_fd, ina219.current_lsb, &ina219.current_A) < 0) {
-            log_err("i2c failed: %s\n", strerror(errno));
-            runtime_write_atomic(INA219_CURRENT_PATH, 0644, "error\n");
+            if (!ina219.current_error_logged) {
+                log_err("ina219_get_current i2c failed: %s\n", strerror(errno));
+                ina219.current_error_logged = true;
+                runtime_write_atomic(INA219_CURRENT_PATH, 0644, "error\n");
+            }
         } else {
+            ina219.current_error_logged = false;
             runtime_write_atomic(INA219_CURRENT_PATH, 0644, "%.4f\n", ina219.current_A);
         }
 
         if (ina219_get_power(ina219.i2c_fd, ina219.power_lsb, &ina219.power_W) < 0) {
-            log_err("i2c failed: %s\n", strerror(errno));
-            runtime_write_atomic(INA219_POWER_PATH, 0644, "error\n");
+            if (!ina219.power_error_logged) {
+                log_err("ina219_get_power i2c failed: %s\n", strerror(errno));
+                ina219.power_error_logged = true;
+                runtime_write_atomic(INA219_POWER_PATH, 0644, "error\n");
+            }
         } else {
+            ina219.power_error_logged = false;
             runtime_write_atomic(INA219_POWER_PATH, 0644, "%.4f\n", ina219.power_W);
         }
 
 
         /* X1201 */
         if (x1201_get_voltage(x1201.i2c_fd, &x1201.voltage_V) < 0) {
-            log_err("i2c failed: %s\n", strerror(errno));
-            runtime_write_atomic(X1201_VOLTAGE_PATH, 0644, "error\n");
+            if (!x1201.voltage_error_logged) {
+                log_err("x1201_get_voltage i2c failed: %s\n", strerror(errno));
+                x1201.voltage_error_logged = true;
+                runtime_write_atomic(X1201_VOLTAGE_PATH, 0644, "error\n");
+
+                /* reset all */
+                x1201.low_battery = false;
+                x1201.low_battery_timer = 0;
+                x1201.critical_shutdown_timer = 0;
+                runtime_write_atomic(X1201_LOW_BATTERY_PATH, 0644, "%d\n", 0);
+            }
         } else {
+            x1201.voltage_error_logged = false;
             runtime_write_atomic(X1201_VOLTAGE_PATH, 0644, "%.3f\n", x1201.voltage_V);
 
             /* battery warnings */
-            if (x1201.voltage_V <= X1201_CRITICAL_SHUTDOWN_VOLTAGE) {
-                log_warn("x1201 battery critical shutdown!\n");
-                system("poweroff");
-            }
-            else if (x1201.voltage_V <= X1201_LOW_VOLTAGE) {
-                if (!x1201.low_battery) {
-                    log_warn("x1201 battery low voltage\n");
-                    x1201.low_battery = true;
-                    runtime_write_atomic(X1201_LOW_BATTERY_PATH, 0644, "%d\n", 1);
+            if (x1201.voltage_V <= X1201_BATTERY_CRITICAL_SHUTDOWN_VOLTAGE) {
+                if (!x1201.critical_shutdown_timer) {
+                    x1201.critical_shutdown_timer = now + X1201_BATTERY_CRITICAL_SHUTDOWN_VOLTAGE_TIMER_MS;
+                }
+                else {
+                    if (x1201.critical_shutdown_timer <= now) {
+                        log_warn("x1201 battery critical shutdown!\n");
+                        system("poweroff");
+                    }
                 }
             }
             else {
-                x1201.low_battery = false;
-                runtime_write_atomic(X1201_LOW_BATTERY_PATH, 0644, "%d\n", 0);
+                x1201.critical_shutdown_timer = 0;
+                if (x1201.voltage_V <= X1201_BATTERY_LOW_VOLTAGE) {
+                    if (!x1201.low_battery_timer) {
+                        x1201.low_battery_timer = now + X1201_BATTERY_LOW_VOLTAGE_TIMER_MS;
+                    }
+                    else {
+                        if (!x1201.low_battery) {
+                            if (x1201.low_battery_timer <= now) {
+                                log_warn("x1201 battery low voltage\n");
+                                x1201.low_battery = true;
+                                runtime_write_atomic(X1201_LOW_BATTERY_PATH, 0644, "%d\n", 1);
+                            }
+                        }
+                    }
+                }
+                else {
+                    x1201.low_battery_timer = 0;
+                    if (x1201.low_battery) {
+                        x1201.low_battery = false;
+                        runtime_write_atomic(X1201_LOW_BATTERY_PATH, 0644, "%d\n", 0);
+                    }
+                }
             }
         }
 
         if (x1201_get_capacity(x1201.i2c_fd, &x1201.capacity) < 0) {
-            log_err("i2c failed: %s\n", strerror(errno));
-            runtime_write_atomic(X1201_CAPACITY_PATH, 0644, "error\n");
+            if (!x1201.capacity_error_logged) {
+                log_err("x1201_get_capacity i2c failed: %s\n", strerror(errno));
+                x1201.capacity_error_logged = true;
+                runtime_write_atomic(X1201_CAPACITY_PATH, 0644, "error\n");
+            }
         } else {
+            x1201.capacity_error_logged = false;
             runtime_write_atomic(X1201_CAPACITY_PATH, 0644, "%.2f\n", x1201.capacity);
         }
 
         if ((x1201.charging = gpio_read(&chip0, X1201_POWER_LOSS_GPIO)) < 0) {
-            log_err("gpio failed: %s\n", strerror(errno));
-            runtime_write_atomic(X1201_CHARGING_PATH, 0644, "error\n");
+            if (!x1201.charging_error_logged) {
+                log_err("x1201 charging gpio read failed: %s\n", strerror(errno));
+                x1201.capacity_error_logged = true;
+                runtime_write_atomic(X1201_CHARGING_PATH, 0644, "error\n");
+            }
         } else {
+            x1201.capacity_error_logged = false;
             runtime_write_atomic(X1201_CHARGING_PATH, 0644, "%d\n", x1201.charging);
         }
 
