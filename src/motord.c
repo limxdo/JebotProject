@@ -29,6 +29,9 @@
 #define MOTORS_IDLE    "idle"
 #define MOTORS_RUNNING "running"
 
+/* powerd */
+#define POWERD_INA219_POWER_LOST RUNTIME_PATH "/powerd/ina219/power_lost"
+
 /* PWMs */
 #define RIGHT_RPWM pwm0 // pwm channel 0 -> GPIO 12
 #define RIGHT_LPWM pwm1 // pwm channel 1 -> GPIO 13
@@ -89,6 +92,20 @@ pwm_t pwm0 = PWM_INIT,
       pwm2 = PWM_INIT,
       pwm3 = PWM_INIT;
 
+
+/* get power_lost flag from powerd ina219 */
+int ina219_power_lost(void) {
+    int power_lost = 0;
+
+    FILE *f = fopen(POWERD_INA219_POWER_LOST, "r");
+    if (!f) {
+        return -1;
+    }
+    fscanf(f, "%d", &power_lost);
+    fclose(f);
+
+    return power_lost;
+}
 
 /* Encoders interrupt service routine function */
 void encoder_callback(int gpio, int level, void *userdata) {
@@ -512,6 +529,7 @@ int main(void) {
     ssize_t rn = -1;
     long moved = 0;
     int err = 0;
+    int power_lost = -1;
 
     int move_ret = -1;
     struct request_args request_args;
@@ -547,6 +565,27 @@ int main(void) {
         uint64_t now = timer_now(TIMER_MS);
         dt = (now - last_time) / 1000.0f;
         last_time = now;
+
+
+        /* check the main battery power */
+        power_lost = ina219_power_lost();
+        if ((power_lost != -1 && power_lost) && (target_angle || target_pulses)) {
+            if (target_angle) moved = yaw;
+            else if (target_pulses) moved = ((right_enc_a_counter + left_enc_a_counter) / 2 / PULSES_PER_CM);
+
+            if (!moved)
+                log_err("EXECUTION FAILED: power lost\n");
+            else
+                log_err("EXECUTION FAILED (%ld %s): power lost\n", moved, target_angle ? "angle turned" : "cm moved");
+
+            move(CMD_STOP);
+
+            if (request_args.reply)
+                reply(REPLY_FAILED, moved);
+
+            parse_cmd(&request_args, NULL);
+        }
+
 
         /* get gyro_z */
         if (target_angle) {
@@ -650,9 +689,14 @@ int main(void) {
             }
             else if (request_args.cmd == CMD_MOVE_FORWARD && blocked) { // block command before executing
                 log_info("EXECUTION BLOCKED\n");
-                if (request_args.reply) {
+                if (request_args.reply)
                     reply(REPLY_BLOCKED, 0);
-                }
+                parse_cmd(&request_args, NULL);
+            }
+            else if (request_args.cmd != CMD_STOP && (power_lost != -1 && power_lost)) {
+                log_err("EXECUTION FAILED: power lost\n");
+                if (request_args.reply)
+                    reply(REPLY_FAILED, 0);
                 parse_cmd(&request_args, NULL);
             }
             else {
