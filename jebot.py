@@ -34,12 +34,17 @@ TURN_LEFT = 2
 TURN_RIGHT = 3
 MOVE_BACKWARD = 4
 
+# greating
+GREATING_TIMER = 5
+GREATING_SOUND = "hallo_in_school.wav"
+
 # setup, any exceptions based on 'Exception' here is fatal
 try:
     # init vars
     running = True # main loop condition
     child_pid = None
     sounds_path = None
+    now = 0 # now time in the loop
 
     # use dicts as a container/struct to store data cleaner
     sttd_vars = {
@@ -73,6 +78,11 @@ try:
         "x1201_low_battery_timer": 0
     }
 
+    greating_vars = {
+        "greated": False,
+        "timer": 0
+    }
+
     # signal handler
     def handler(signum, frame):
         global running
@@ -87,16 +97,24 @@ try:
     time.sleep(3) # 3 seconds to aviod any problems
 
     # function to play sound from sounds_path using aplay as child process without wait
-    def play_sound(sound_name:str, device="default") -> int:
+    def play_sound(sound_name:str, device="default"):
+        global child_pid, led_vars
+
         if not os.path.exists(f"{sounds_path}/{sound_name}"):
             raise FileNotFoundError(f"sound: {sounds_path}/{sound_name} not found")
 
+        if child_pid:
+            os.kill(child_pid, signal.SIGTERM)
+            os.waitpid(child_pid, 0)
+            child_pid = None
+
+        logger.log_debug(f"sound: {sound_name}")
         sttd.listen_mute(True)
         logger.log_debug("sttd.listen_mute muted")
 
-        pid = os.fork()
+        child_pid = os.fork()
 
-        if pid == 0:
+        if child_pid == 0:
             null = os.open("/dev/null", os.O_RDWR)
 
             os.dup2(null, 0)
@@ -105,7 +123,9 @@ try:
 
             os.execlp("aplay", "aplay", "-q", "-D", device, f"{sounds_path}/{sound_name}")
         else:
-            return pid
+            ledd.pattern_talking()
+            led_vars["led_handled"] = True
+            logger.log_debug("led on 'talking'")
 
     # map
     def save_point(current_point:list,vector:str) -> None: # write current point in MAP_STATE_FILE
@@ -281,6 +301,7 @@ except Exception as e:
 while running:
     try:
         # update data
+        now = time.time()
         sounds_path = jebot.BASE_SOUNDS_PATH + f"/{sttd_vars["lang"]}"
         lst_map = dct_map["maps"]["school_hall"].copy() # get map from map.json
 
@@ -300,7 +321,7 @@ while running:
             if not powerd_vars["ina219_power_lost_timer"] or powerd_vars["ina219_power_lost_timer"] <= time.time():
                 # warning sound will added later
                 logger.log_warn("main battery power lost")
-                powerd_vars["ina219_power_lost_timer"] = time.time() + 60 # 1.0 minute timer
+                powerd_vars["ina219_power_lost_timer"] = now + 60 # 1.0 minute timer
         else:
             powerd_vars["ina219_power_lost_timer"] = 0 # reset the timer
 
@@ -308,7 +329,7 @@ while running:
             if not powerd_vars["ina219_low_battery_timer"] or powerd_vars["ina219_low_battery_timer"] <= time.time():
                 # warning sound will added later
                 logger.log_warn("main battery is low")
-                powerd_vars["ina219_low_battery_timer"] = time.time() + 120 # 2.0 minute
+                powerd_vars["ina219_low_battery_timer"] = now + 120 # 2.0 minute
         else:
             powerd_vars["ina219_low_battery_timer"] = 0
 
@@ -316,10 +337,33 @@ while running:
             if not powerd_vars["x1201_low_battery_timer"] or powerd_vars["x1201_low_battery_timer"] <= time.time():
                 # critical warning sound will added later
                 logger.log_warn("backup battery is low!, the system will shutting down soon")
-                powerd_vars["x1201_low_battery_timer"] = time.time() + 20 # 20 seconds timer becase this critical
+                powerd_vars["x1201_low_battery_timer"] = now + 20 # 20 seconds timer becase this critical
         else:
             powerd_vars["x1201_low_battery_timer"] = 0
 
+
+        # greating logic
+        if now_point[0] == dct_map["points"]["home"]["coordinates"][0] and now_point[1] == dct_map["points"]["home"]["coordinates"][1]: # if jebot in the home
+            if not child_pid:
+                if sttd_vars["listening"]:
+                    if not greating_vars["greated"]:
+                        play_sound(GREATING_SOUND)
+                        greating_vars["greated"] = True
+                        logger.log_info("greating")
+
+                    greating_vars["timer"] = 0
+                else:
+                    if not greating_vars["timer"]:
+                       greating_vars["timer"] = now + GREATING_TIMER
+                    elif greating_vars["timer"] <= now:
+                        if greating_vars["greated"]:
+                            greating_vars["greated"] = False
+                            logger.log_info("greating reseted")
+        else:
+            if greating_vars["greated"] or greating_vars["timer"]:
+                greating_vars["timer"] = 0
+                greating_vars["greated"] = False
+                logger.log_info("greating reseted")
 
         # turn on the led if listening
         if sttd_vars["listening"] and not led_vars["led_handled"]:
@@ -347,16 +391,7 @@ while running:
                         goal_point = dct_map["points"][goal_point]["coordinates"]
 
                 if sound:
-                    logger.log_debug(f"sound: {sound}")
-                    if child_pid:
-                        os.kill(child_pid, signal.SIGTERM)
-                        os.waitpid(child_pid, 0)
-                        child_pid = None
-
-                    child_pid = play_sound(sound)
-                    ledd.pattern_talking()
-                    led_vars["led_handled"] = True
-                    logger.log_debug("led on 'talking'")
+                    play_sound(sound)
                 else:
                     logger.log_info("there is no sound")
 
