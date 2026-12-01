@@ -51,7 +51,6 @@ try:
     with open(STTD_DATA_FILE, "r") as f:
         data = json.load(f)
 
-    exit_status = 0
     Lang = None
 
     # paths
@@ -108,7 +107,7 @@ try:
             right = 0.0
             left = 0.0
 
-        if not listen_mute and ((right != ultrasonicd.ULTRASONIC_OUT_OF_RANGE and right <= LISTENING_DISTANCE) or (left != ultrasonicd.ULTRASONIC_OUT_OF_RANGE and left <= LISTENING_DISTANCE)) and motors_state == motord.MOTORS_STATE_IDLE:
+        if running and not listen_mute and ((right != ultrasonicd.ULTRASONIC_OUT_OF_RANGE and right <= LISTENING_DISTANCE) or (left != ultrasonicd.ULTRASONIC_OUT_OF_RANGE and left <= LISTENING_DISTANCE)) and motors_state == motord.MOTORS_STATE_IDLE:
             set_listening(True)
             return True
 
@@ -211,8 +210,9 @@ try:
     os.remove(STTD_PID_PATH)
     os.rmdir(STTD_RUNTIME_PATH)
 
-    try: os.rmdir(RUNTIME_PATH)
+    try: os.rmdir(jebot.RUNTIME_PATH)
     except OSError: pass # if other programs uses this path
-except Exception: exit_status = 1
+except Exception as e:
+    logger.log_err(f"exit: {e}")
 
-sys.exit(exit_status)
+sys.exit(0)

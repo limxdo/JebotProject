@@ -439,7 +439,7 @@ while running:
                     try:
                         reply = send(command=way[command_ptr]) # send command & get replay
                     except Exception as e:
-                        logger.log_err(f"motord error: {e}", flush=True, file=sys.stderr)
+                        logger.log_err(f"motord error: {e}")
                         goal_point = None
                         # error sound will added later
                         # turn on led red color (error) for 5 seconds
@@ -543,6 +543,6 @@ try:
     if led_vars["led_handled"]:
         ledd.pattern_off()
 except Exception as e:
-    logger.log_err(f"exit: {e}", file=sys.stderr, flush=True)
+    logger.log_err(f"exit: {e}")
 
 sys.exit(0)
