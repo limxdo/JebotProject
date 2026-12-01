@@ -16,6 +16,8 @@
 
         "what the technology program programs": "TECH_PROGRAMS",
 
+        "go to home": "GO_TO_HOME",
+
         "go to manager room": "GO_TO_MANAGER_ROOM",
 
         "go to vice principal room": "GO_TO_VICE_PRINCIPAL_ROOM",
@@ -47,6 +49,8 @@
         "ما يستفيد منه الطلاب": "STUDENTS_BENEFIT",
 
         "ما هي البرامج التكنولوجية": "TECH_PROGRAMS",
+
+        "اذهب للمنزل": "GO_TO_HOME",
 
         "اين غرفة المدير": "GO_TO_MANAGER_ROOM",
         "اين غرفة مدير": "GO_TO_MANAGER_ROOM",
