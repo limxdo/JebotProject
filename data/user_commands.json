@@ -35,6 +35,10 @@
         "sound": "technology_prgram.wav",
         "point": null
     },
+    "GO_TO_HOME": {
+        "sound": "follow_me.wav",
+        "point": "home"
+    },
     "GO_TO_MANAGER_ROOM": {
         "sound": "follow_me.wav",
         "point": "manager_room"
