@@ -57,8 +57,15 @@ All from [same link](https://a.aliexpress.com/_c3R4e76b):
 
 ---
 
-## Other
+## Audio
 - **1x** Mini USB 2.0 Microphone - [link](https://a.aliexpress.com/_c4KDrzFH)
+- **1x** USB to 3.5mm Audio Adapter - [link](https://amzn.eu/d/08hI2Ccw)
+- **1x** USB Speaker (*similar to ours, link approximate*) - [link](https://share.temu.com/DZj7THGyORB)
+> Current speaker was disassembled (plastic shell removed) to fit the robot.
+
+---
+
+## Other
 - **1x** Metal Push Button with blue LED (self-reset) - [link](https://a.aliexpress.com/_c3lJ4G43) - select `Blue circle Power, 16mm(with wire), 3-6V, Self-reset`
 - **1x** 5mm RGB LED (4-pin, common anode) - (*temporary, on-hand*)
     - **3x** 100 ohms resistor - (*temporary for LED*)
