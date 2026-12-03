@@ -293,6 +293,10 @@ while running:
     try:
         # update data
         now = time.time()
+
+        sttd_get_values()
+        powerd_get_values()
+
         sounds_path = jebot.BASE_SOUNDS_PATH + f"/{sttd_vars["lang"]}"
         lst_map = dct_map["maps"]["school_hall"].copy() # get map from map.json
 
@@ -302,9 +306,6 @@ while running:
         
         if not vector:
             vector = dct_map["points"]["home"]["vector"]  # default value
-
-        sttd_get_values()
-        powerd_get_values()
 
 
         # powerd batteries warnings logic
@@ -335,7 +336,7 @@ while running:
 
         # greating logic
         if now_point[0] == dct_map["points"]["home"]["coordinates"][0] and now_point[1] == dct_map["points"]["home"]["coordinates"][1]: # if jebot in the home
-            if not child_pid:
+            if not child_pid and not led_vars["error_led_start_time"]:
                 if sttd_vars["listening"]:
                     if not greating_vars["greated"]:
                         play_sound(GREATING_SOUND)
@@ -483,9 +484,9 @@ while running:
                             else: # check if blocked within cm (in this case, we will go back as far as the reply's distance allows)
                                 reply,move = motord.move_backward(move,reply=True) # go back
 
-                                if reply == motord.REPLY_FAILED: # uf backward return faild
+                                if reply == motord.REPLY_FAILED: # if backward return faild
                                     goal_point = None
-                                    logger.log_err(f"motord fatal error: failed")
+                                    logger.log_err(f"motord fatal error: FAILED")
                                     # error sound will added later
 
                                     ledd.pattern_error()
@@ -510,7 +511,7 @@ while running:
                         
                         case motord.REPLY_FAILED:
                             goal_point = None
-                            logger.log_err(f"motord fatal error: failed")
+                            logger.log_err(f"motord fatal error: FAILED")
                             # error sound will added later
 
                             ledd.pattern_error()
