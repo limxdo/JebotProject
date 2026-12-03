@@ -28,11 +28,13 @@ MAP_SHARE_PATH = jebot.SHARE_PATH + "/map"
 MAP_SHARE_FILE = MAP_SHARE_PATH + "/map.json"
 MAP_STATE_FILE = jebot.VAR_PATH + "/cache_points.json"
 
-# constants for motord commands, for less RAM used
+# constants for motord commands, for less RAM used or anything else
 MOVE_FORWARD = 1
 TURN_LEFT = 2
 TURN_RIGHT = 3
 MOVE_BACKWARD = 4
+STEP = 40
+ANGEL = 90
 
 # greating
 GREATING_TIMER = 5
@@ -143,17 +145,6 @@ try:
         with open(MAP_STATE_FILE) as fp:
             return json.load(fp)
     
-
-    def send(command : int,distance=40,angel=90) -> str:
-        """func will send to pipe file ((FIFO) on unix & (based-like)) the command to motord.c """
-        keys_convertors = {MOVE_FORWARD:f"MOVE_FORWARD {distance} --reply",TURN_LEFT:f"TURN_LEFT {angel} --reply",TURN_RIGHT:f"TURN_RIGHT {angel} --reply",MOVE_BACKWARD:f"MOVE_BACKWARD {distance} --reply" } # var contain all command and their num
-        with open(motord.CMD_FIFO,"w") as pipe: # open send pipe file
-            pipe.write(keys_convertors[command]) # write the command on the pipe
-        
-        with open(motord.REPLY_FIFO,"r") as pipe: # open reply pipe file
-            replay = pipe.read() # read the reply
-            replay.strip() # remove \n from the reply
-            return replay
 
     def current_point(last_point:list,vector:str,last_command:str) -> tuple:
         # turn_right -> 1
@@ -389,6 +380,13 @@ while running:
                     if isinstance(goal_point, str):
                         goal_vector = dct_map["points"][goal_point]["vector"]
                         goal_point = dct_map["points"][goal_point]["coordinates"]
+                    
+                    hight,wight = np.shape(lst_map)
+
+                    if (hight <= goal_point[0] or wight <= goal_point[1]) or lst_map[goal_point[0]][goal_point[1]] == 1:
+                        logger.log_err(f"invalid point {goal_point}")
+                        goal_point = None
+                        goal_vector = None
 
                 if sound:
                     play_sound(sound)
@@ -426,6 +424,7 @@ while running:
                 way = control.command(lst_points=control.path(Map=lst_map,start_point=now_point,end_point=goal_point),vector=vector)
                 keys = {MOVE_FORWARD:"MOVE_FORWARD",TURN_LEFT:"TURN_LEFT",TURN_RIGHT:"TURN_RIGHT"} # dict keys for convert each num with it command
 
+
                 if way is None:
                     logger.log_err("there is no way")
                     break
@@ -437,7 +436,20 @@ while running:
                         break
 
                     try:
-                        reply = send(command=way[command_ptr]) # send command & get replay
+                        reply = {
+                            MOVE_FORWARD : motord.move_forward,
+                            TURN_LEFT : motord.turn_left,
+                            TURN_RIGHT : motord.turn_right
+                        }.get(way[command_ptr]) # send command & get replay
+
+                        if reply is None:
+                            logger.log_err(f"invalid command in way var with number {way[command_ptr]}.")
+                            goal_point = None
+                            break
+                        
+                        reply,move = reply(STEP if way[command_ptr] == MOVE_FORWARD else ANGEL,reply=True)
+                        
+
                     except Exception as e:
                         logger.log_err(f"motord error: {e}")
                         goal_point = None
@@ -449,14 +461,12 @@ while running:
                         logger.log_debug("led on 'error'")
                         break
 
-                    reply = reply.split()
-
-                    match reply[0]:
-                        case "SUCCESS":
+                    match reply:
+                        case motord.REPLY_SUCCESS:
                             now_point,vector = current_point(last_point=now_point,vector=vector,last_command=keys[way[command_ptr]])
                             command_ptr += 1
 
-                        case "BLOCKED": # handel blocked reply
+                        case motord.REPLY_BLOCKED: # handel blocked reply
                             dct_near_points = { # dict for connect each vector with it point in near points
                                 "down" : (now_point[0]+1,now_point[1]), 
                                 "right" : (now_point[0],now_point[1]+1), 
@@ -464,17 +474,28 @@ while running:
                                 "left" : (now_point[0],now_point[1]-1)
                             } 
 
-                            if len(reply) == 1: # check if blocked without cm
+                            if not move: # check if blocked without cm
                                 blocked_point = dct_near_points[vector] # get near blocked point
                                 lst_map[blocked_point[0]][blocked_point[1]]= 1 # block near point
                                     
                                 break # break to recreat a new way with new changes
                                 
                             else: # check if blocked within cm (in this case, we will go back as far as the reply's distance allows)
-                                send(command=MOVE_BACKWARD,distance=reply[1]) # go back
+                                reply,move = motord.move_backward(move,reply=True) # go back
 
+                                if reply == motord.REPLY_FAILED: # uf backward return faild
+                                    goal_point = None
+                                    logger.log_err(f"motord fatal error: failed")
+                                    # error sound will added later
+
+                                    ledd.pattern_error()
+                                    led_vars["led_handled"] = True
+                                    led_vars["error_led_start_time"] = time.time() + 5
+                                    logger.log_debug("led on 'error'")
+
+                                    break
+                                
                                 blocked_near_point = dct_near_points[vector] # get near blocked point
-
                                 dct_far_points = { # dict for connect each vector with it point in far points
                                     "down" : (blocked_near_point[0]+1,blocked_near_point[1]), 
                                     "right" : (blocked_near_point[0],blocked_near_point[1]+1), 
@@ -487,9 +508,9 @@ while running:
                                 lst_map[blocked_far_point[0]][blocked_far_point[1]]= 1 # block far point
                                 break # break to recreat a new way with new changes
                         
-                        case "FAILED":
+                        case motord.REPLY_FAILED:
                             goal_point = None
-                            logger.log_err(f"motord fatal error: {' '.join(reply)}")
+                            logger.log_err(f"motord fatal error: failed")
                             # error sound will added later
 
                             ledd.pattern_error()
@@ -545,4 +566,4 @@ try:
 except Exception as e:
     logger.log_err(f"exit: {e}")
 
-sys.exit(0)
+sys.exit(0)         
