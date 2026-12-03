@@ -15,6 +15,8 @@
 - `3.3v_busbar` = busbar 15pin red (#2)
 - `capacitor` = Capacitor 2200uF 63v
 - `shunt` = shunt resistor 50A 75mV
+- `USB Mic` = Mini USB 2.0 Microphone
+- `USB Sound Card` = USB to 3.3mm Audio Adapter
 
 ---
 
@@ -123,6 +125,15 @@
 - GND -> `low_current_GND_busbar`
 - SDA -> `SDA_busbar`
 - SCL -> `SCL_busbar`
+
+---
+
+## Audio
+- `USB mic` -> RPi5 USB
+- `USB Sound Card` -> RPi5 USB
+- USB Speaker
+    - USB power -> RPi5 USB
+    - 3.3mm -> `USB Sound Card` Output 3.3mm pin (*in the headphone icon*)
 
 ---
 
