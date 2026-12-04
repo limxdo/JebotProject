@@ -17,6 +17,7 @@
 - `shunt` = shunt resistor 50A 75mV
 - `USB Mic` = Mini USB 2.0 Microphone
 - `USB Sound Card` = USB to 3.3mm Audio Adapter
+- `reset-button` = Micro Tact Switch
 
 ---
 
@@ -150,27 +151,32 @@
     - B-side -> 100 ohms resistor -> GPIO 11
     - Common Anode side -> `3.3v busbar`
 
+- `reset-button`
+    - first side -> GPIO 26
+    - second side -> `3.3v_busbar`
+
 ---
 
 ## GPIO Summary
 
-| GPIO    | Function        |
-| ------- | --------------- |
-| GPIO 12 | Right RPWM      |
-| GPIO 13 | Right LPWM      |
-| GPIO 18 | Left RPWM       |
-| GPIO 19 | Left LPWM       |
-| GPIO 23 | Right Encoder A |
-| GPIO 24 | Left Encoder A  |
-| GPIO 2  | `SDA_busbar`    |
-| GPIO 3  | `SCL_busbar`    |
-| GPIO 9  | RGB LED R-side  |
-| GPIO 10 | RGB LED G-side  |
-| GPIO 11 | RGB LED B-side  |
-| GPIO 27 | Right Echo      |
-| GPIO 17 | Right Trig      |
-| GPIO 25 | Left Echo       |
-| GPIO 22 | Left Trig       |
+| GPIO    | Function                  |
+| ------- | ------------------------- |
+| GPIO 12 | Right RPWM                |
+| GPIO 13 | Right LPWM                |
+| GPIO 18 | Left RPWM                 |
+| GPIO 19 | Left LPWM                 |
+| GPIO 23 | Right Encoder A           |
+| GPIO 24 | Left Encoder A            |
+| GPIO 2  | `SDA_busbar`              |
+| GPIO 3  | `SCL_busbar`              |
+| GPIO 9  | RGB LED R-side            |
+| GPIO 10 | RGB LED G-side            |
+| GPIO 11 | RGB LED B-side            |
+| GPIO 27 | Right Echo                |
+| GPIO 17 | Right Trig                |
+| GPIO 25 | Left Echo                 |
+| GPIO 22 | Left Trig                 |
+| GPIO 26 | `reset-button` first side |
 
 ---
 

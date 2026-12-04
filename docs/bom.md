@@ -72,5 +72,6 @@ All from [same link](https://a.aliexpress.com/_c3R4e76b):
     > Current LED is a single 5mm RGB LED (common anode) kept as a temporary
     > test. Final version will use multiple 5mm RGB LEDs (common cathode) in parallel with
     > LED diffusers for better appearance and brightness.
+- **1x** Micro Tact Switch (momentary) (*on-hand*)
 
 ---
