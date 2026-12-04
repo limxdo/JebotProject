@@ -28,6 +28,11 @@ LEDD_SRC := $(SRC)/ledd.c
 LEDD_OBJ := $(BUILD)/ledd.o
 LEDD_BIN := $(BIN)/ledd
 
+# reset-button
+RESET_BUTTON_SRC := $(SRC)/reset-button.c
+RESET_BUTTON_OBJ := $(BUILD)/reset-button.o
+RESET_BUTTON_BIN := $(BIN)/reset-button
+
 # helpers
 RUNTIME_SRC := $(SRC)/runtime.c
 RUNTIME_OBJ := $(BUILD)/runtime.o
@@ -44,7 +49,7 @@ GPIO_CHARDEV_OBJ := $(BUILD)/gpio_chardev.o
 # create $(BIN) and $(BUILD) first
 $(shell mkdir -p $(BUILD) $(BIN))
 
-all: $(MOTORD_BIN) $(POWERD_BIN) $(ULTRASONICD_BIN) $(LEDD_BIN)
+all: $(MOTORD_BIN) $(POWERD_BIN) $(ULTRASONICD_BIN) $(LEDD_BIN) $(RESET_BUTTON_BIN)
 
 $(MOTORD_BIN): $(MOTORD_OBJ) $(RUNTIME_OBJ) $(TIMER_OBJ) $(PWM_SYSFS_OBJ) $(GPIO_CHARDEV_OBJ)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) -lm
@@ -71,6 +76,13 @@ $(LEDD_BIN): $(LEDD_OBJ) $(RUNTIME_OBJ) $(GPIO_CHARDEV_OBJ)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
 $(LEDD_OBJ): $(LEDD_SRC)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+
+$(RESET_BUTTON_BIN): $(RESET_BUTTON_OBJ) $(GPIO_CHARDEV_OBJ)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+
+$(RESET_BUTTON_OBJ): $(RESET_BUTTON_SRC)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 
