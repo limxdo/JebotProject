@@ -34,7 +34,7 @@ TURN_LEFT = 2
 TURN_RIGHT = 3
 MOVE_BACKWARD = 4
 STEP = 40
-ANGEL = 90
+ANGLE = 90
 
 # greating
 GREATING_TIMER = 5
@@ -137,6 +137,7 @@ try:
         }
         with open(MAP_STATE_FILE,"w") as fp:
             json.dump(dct_state,fp=fp)
+            fp.write("\n")
 
     def get_state() -> dict: # read from cache file
         if not os.path.exists(MAP_STATE_FILE):
@@ -376,15 +377,15 @@ while running:
             if sttd_vars["text"] in user_commands:
                 sound = user_commands[sttd_vars["text"]]["sound"]
 
-                if not goal_point:
-                    goal_point = user_commands[sttd_vars["text"]]["point"]
+                goal_point = user_commands[sttd_vars["text"]]["point"]
+                if goal_point:
                     if isinstance(goal_point, str):
                         goal_vector = dct_map["points"][goal_point]["vector"]
                         goal_point = dct_map["points"][goal_point]["coordinates"]
                     
-                    hight,wight = np.shape(lst_map)
+                    height,width = np.shape(lst_map)
 
-                    if (hight <= goal_point[0] or wight <= goal_point[1]) or lst_map[goal_point[0]][goal_point[1]] == 1:
+                    if (height <= goal_point[0] or width <= goal_point[1]) or lst_map[goal_point[0]][goal_point[1]] == 1:
                         logger.log_err(f"invalid point {goal_point}")
                         goal_point = None
                         goal_vector = None
@@ -448,7 +449,7 @@ while running:
                             goal_point = None
                             break
                         
-                        reply,move = reply(STEP if way[command_ptr] == MOVE_FORWARD else ANGEL,reply=True)
+                        reply,move = reply(STEP if way[command_ptr] == MOVE_FORWARD else ANGLE,reply=True)
                         
 
                     except Exception as e:
@@ -539,11 +540,21 @@ while running:
                         steps = 1
                     
                     for _ in range(abs(steps)):
+                        reply,move = (motord.turn_right if steps < 0 else motord.turn_left)(ANGLE,reply=True)
+                        if reply == motord.REPLY_FAILED:
+                            logger.log_err(f"motord fatal error: FAILED")
+                            # error sound will added later
+
+                            ledd.pattern_error()
+                            led_vars["led_handled"] = True
+                            led_vars["error_led_start_time"] = time.time() + 5
+                            logger.log_debug("led on 'error'")
+
+                            break
+                        
                         if steps < 0:
-                            send(TURN_RIGHT)
                             now_point,vector = current_point(last_point=now_point,vector=vector,last_command="TURN_RIGHT")
                         else:
-                            send(TURN_LEFT)
                             now_point,vector = current_point(last_point=now_point,vector=vector,last_command="TURN_LEFT")
 
                 goal_point = None # after arriving at the goal_point , change gaol_points to None
