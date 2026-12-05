@@ -208,15 +208,21 @@ void parse_cmd(struct request_args *request_args, char *request) {
     case CMD_MOVE_FORWARD:
     case CMD_MOVE_BACKWARD:
         request_args->distance_cm = strtol(argptr, &endptr, 10);
-        if (endptr == argptr || *endptr == '-') // not a number or negative number
-            request_args->distance_cm = 0;
+        if (endptr == argptr || request_args->distance_cm < 0) // not a number or negative number
+            request_args->distance_cm = -1;
         break;
 
     case CMD_TURN_RIGHT:
     case CMD_TURN_LEFT:
         request_args->angle = strtol(argptr, &endptr, 10);
-        if (endptr == argptr || *endptr == '-') // not a number or negative number
-            request_args->angle = 0;
+        if (endptr == argptr || request_args->angle < 0) // not a number or negative number
+            request_args->angle = -1;
+        break;
+
+    case CMD_STOP:
+        if (strcmp(argptr, "--reply") == 0)
+            request_args->reply = true;
+
         break;
     default:
         break;
@@ -276,8 +282,10 @@ int move(cmd_t cmd, ...) {
             /* try to stop motors */
             move(CMD_STOP);
         }
+        else {
+            runtime_write_atomic(MOTORD_STATE_FILE, 0644, MOTORS_RUNNING "\n");
+        }
 
-        runtime_write_atomic(MOTORD_STATE_FILE, 0644, MOTORS_RUNNING "\n");
         break;
 
     case CMD_MOVE_BACKWARD:
@@ -294,8 +302,10 @@ int move(cmd_t cmd, ...) {
 
             move(CMD_STOP);
         }
+        else {
+            runtime_write_atomic(MOTORD_STATE_FILE, 0644, MOTORS_RUNNING "\n");
+        }
 
-        runtime_write_atomic(MOTORD_STATE_FILE, 0644, MOTORS_RUNNING "\n");
         break;
 
     case CMD_TURN_RIGHT:
@@ -311,8 +321,10 @@ int move(cmd_t cmd, ...) {
 
             move(CMD_STOP);
         }
+        else {
+            runtime_write_atomic(MOTORD_STATE_FILE, 0644, MOTORS_RUNNING "\n");
+        }
 
-        runtime_write_atomic(MOTORD_STATE_FILE, 0644, MOTORS_RUNNING "\n");
         break;
 
     case CMD_TURN_LEFT:
@@ -328,8 +340,10 @@ int move(cmd_t cmd, ...) {
 
             move(CMD_STOP);
         }
+        else {
+            runtime_write_atomic(MOTORD_STATE_FILE, 0644, MOTORS_RUNNING "\n");
+        }
 
-        runtime_write_atomic(MOTORD_STATE_FILE, 0644, MOTORS_RUNNING "\n");
         break;
 
     case CMD_STOP:
@@ -391,10 +405,10 @@ void reply(reply_t reply, long moved) {
         return;
     }
 
-    int tries = 4;
+    int tries_total = 4, tries = 4;
     /* open MOTORD_REPLY_FIFO with tries */
     while ((reply_fifo_fd = open(MOTORD_REPLY_FIFO, O_WRONLY | O_NONBLOCK)) < 0 && tries-- > 0) {
-        usleep(total_wait_us / tries);
+        usleep(total_wait_us / tries_total);
     }
     if (reply_fifo_fd < 0) {
         log_err("REPLY: ERROR (%s)\n", strerror(errno));
@@ -681,22 +695,22 @@ int main(void) {
                 parse_cmd(&request_args, NULL);
             }
             else if (
-                ((request_args.cmd == CMD_MOVE_FORWARD || request_args.cmd == CMD_MOVE_BACKWARD) && !request_args.distance_cm) ||
-                ((request_args.cmd == CMD_TURN_RIGHT || request_args.cmd == CMD_TURN_LEFT) && !request_args.angle)
+                ((request_args.cmd == CMD_MOVE_FORWARD || request_args.cmd == CMD_MOVE_BACKWARD) && (!request_args.distance_cm || request_args.distance_cm < 0)) ||
+                ((request_args.cmd == CMD_TURN_RIGHT || request_args.cmd == CMD_TURN_LEFT) && (!request_args.angle || request_args.angle < 0))
             ) {
-                log_err("MISSING ARGS\n");
-                parse_cmd(&request_args, NULL);
-            }
-            else if (request_args.cmd == CMD_MOVE_FORWARD && blocked) { // block command before executing
-                log_info("EXECUTION BLOCKED\n");
-                if (request_args.reply)
-                    reply(REPLY_BLOCKED, 0);
+                log_err("INVALID ARGS\n");
                 parse_cmd(&request_args, NULL);
             }
             else if (request_args.cmd != CMD_STOP && (power_lost != -1 && power_lost)) {
                 log_err("EXECUTION FAILED: power lost\n");
                 if (request_args.reply)
                     reply(REPLY_FAILED, 0);
+                parse_cmd(&request_args, NULL);
+            }
+            else if (request_args.cmd == CMD_MOVE_FORWARD && blocked) { // block command before executing
+                log_info("EXECUTION BLOCKED\n");
+                if (request_args.reply)
+                    reply(REPLY_BLOCKED, 0);
                 parse_cmd(&request_args, NULL);
             }
             else {
