@@ -20,13 +20,24 @@ void handler(int signum) {
 void reset_button_callback(int gpio, int level, void *userdata) {
     log_info("button pressed\n");
 
+    /* Stop the services first so they can write their state files and such */
+    system("systemctl stop jebot.service >/dev/null 2>&1");
+    system("systemctl stop jebot-sttd.service >/dev/null 2>&1");
+    system("systemctl stop jebot-powerd.service >/dev/null 2>&1");
+    system("systemctl stop jebot-ledd.service >/dev/null 2>&1");
+    system("systemctl stop jebot-ultrasonicd.service >/dev/null 2>&1");
+    system("systemctl stop jebot-motord.service >/dev/null 2>&1");
+
+    /* Delete the state files that were written */
     system("[ -d /var/lib/jebot ] && rm -rf /var/lib/jebot/* >/dev/null 2>&1");
-    system("systemctl restart jebot.service >/dev/null 2>&1");
-    system("systemctl restart jebot-sttd.service >/dev/null 2>&1");
-    system("systemctl restart jebot-powerd.service >/dev/null 2>&1");
-    system("systemctl restart jebot-ledd.service >/dev/null 2>&1");
-    system("systemctl restart jebot-ultrasonicd.service >/dev/null 2>&1");
-    system("systemctl restart jebot-motord.service >/dev/null 2>&1");
+
+    /* Start the services again so they return to their default state */
+    system("systemctl start jebot.service >/dev/null 2>&1");
+    system("systemctl start jebot-sttd.service >/dev/null 2>&1");
+    system("systemctl start jebot-powerd.service >/dev/null 2>&1");
+    system("systemctl start jebot-ledd.service >/dev/null 2>&1");
+    system("systemctl start jebot-ultrasonicd.service >/dev/null 2>&1");
+    system("systemctl start jebot-motord.service >/dev/null 2>&1");
 
     log_print("\n");
 }
