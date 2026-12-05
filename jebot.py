@@ -382,12 +382,13 @@ while running:
                         goal_vector = dct_map["points"][goal_point]["vector"]
                         goal_point = dct_map["points"][goal_point]["coordinates"]
                     
-                    hight,wight = np.shape(lst_map)
+                    if goal_point:
+                        hight,wight = np.shape(lst_map)
 
-                    if (hight <= goal_point[0] or wight <= goal_point[1]) or lst_map[goal_point[0]][goal_point[1]] == 1:
-                        logger.log_err(f"invalid point {goal_point}")
-                        goal_point = None
-                        goal_vector = None
+                        if (hight <= goal_point[0] or wight <= goal_point[1]) or lst_map[goal_point[0]][goal_point[1]] == 1:
+                            logger.log_err(f"invalid point {goal_point}")
+                            goal_point = None
+                            goal_vector = None
 
                 if sound:
                     play_sound(sound)
@@ -540,10 +541,17 @@ while running:
                     
                     for _ in range(abs(steps)):
                         if steps < 0:
-                            send(TURN_RIGHT)
+                            reply,move = motord.turn_right(90,reply=True)
+                            if reply == motord.REPLY_FAILED:
+                                break
+
                             now_point,vector = current_point(last_point=now_point,vector=vector,last_command="TURN_RIGHT")
                         else:
-                            send(TURN_LEFT)
+                            reply,move = motord.turn_left(90,reply=True)
+                            
+                            if reply == motord.REPLY_FAILED:
+                                break
+
                             now_point,vector = current_point(last_point=now_point,vector=vector,last_command="TURN_LEFT")
 
                 goal_point = None # after arriving at the goal_point , change gaol_points to None
